@@ -134,7 +134,7 @@ export default function PedidosPage() {
     })
     .filter((pedido) => {
       const texto =
-        `${pedido.numero} ${pedido.codigo} ${pedido.conjunto} ${pedido.color} ${pedido.live ?? ""}`.toLowerCase();
+        `${pedido.numero} ${pedido.codigo} ${pedido.conjunto} ${pedido.color} ${pedido.live ?? ""} ${pedido.cliente ?? ""}`.toLowerCase();
       return texto.includes(query.trim().toLowerCase());
     })
     .sort((a, b) =>
@@ -234,7 +234,7 @@ export default function PedidosPage() {
                   setQuery(event.target.value);
                   resetView();
                 }}
-                placeholder="Buscar pedido, código o live"
+                placeholder="Buscar pedido, código, live o usuario"
                 aria-label="Buscar pedido"
                 className="h-8 pl-8"
               />
@@ -282,6 +282,9 @@ export default function PedidosPage() {
                 </TableHead>
                 <TableHead>Código</TableHead>
                 <TableHead className="hidden md:table-cell">Live</TableHead>
+                <TableHead className="hidden lg:table-cell">
+                  Usuario TikTok
+                </TableHead>
                 <TableHead>Conjunto</TableHead>
                 <TableHead className="hidden md:table-cell">Color</TableHead>
                 <TableHead>Talla</TableHead>
@@ -327,11 +330,46 @@ export default function PedidosPage() {
                     <TableCell className="hidden text-muted-foreground md:table-cell">
                       {pedido.live ? `@${pedido.live}` : "—"}
                     </TableCell>
+                    <TableCell className="hidden lg:table-cell">
+                      {pedido.cliente ? (
+                        <div className="flex items-center gap-2">
+                          <span className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-[9px] font-semibold">
+                            {pedido.cliente.slice(0, 2).toUpperCase()}
+                            {pedido.clienteAvatar && (
+                              <>
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={pedido.clienteAvatar}
+                                  alt={pedido.cliente}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  className="absolute inset-0 size-full object-cover"
+                                  onError={(event) => {
+                                    event.currentTarget.style.display =
+                                      "none";
+                                  }}
+                                />
+                              </>
+                            )}
+                          </span>
+                          <span className="max-w-[120px] truncate text-xs">
+                            {pedido.cliente}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
                     <TableCell className="font-medium">
                       {pedido.conjunto}
                       {pedido.live && (
                         <p className="text-[11px] font-normal text-muted-foreground md:hidden">
                           @{pedido.live}
+                        </p>
+                      )}
+                      {pedido.cliente && (
+                        <p className="text-[11px] font-normal text-muted-foreground lg:hidden">
+                          {pedido.cliente}
                         </p>
                       )}
                     </TableCell>
@@ -403,7 +441,7 @@ export default function PedidosPage() {
               {rows.length === 0 && (
                 <TableRow>
                   <TableCell
-                    colSpan={11}
+                    colSpan={12}
                     className="py-10 text-center text-sm text-muted-foreground"
                   >
                     No se encontraron pedidos con esos filtros.

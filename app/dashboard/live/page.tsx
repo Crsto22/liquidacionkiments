@@ -73,6 +73,7 @@ import {
   Eye,
   Gift,
   MoreVCircle,
+  Pin,
   Plus,
   Printer,
   Receipt5,
@@ -516,16 +517,33 @@ function LiveChatPanel({
   active: boolean;
   conteoCodigos: Record<string, number>;
   mensajesRegistrados: string[];
-  onUsarCodigo: (codigo: string, mensajeId: string) => void;
+  onUsarCodigo: (
+    codigo: string,
+    mensajeId: string,
+    user: string,
+    avatar?: string,
+  ) => void;
 }) {
   const [mensajes, setMensajes] = useState<ChatMessage[]>([]);
   const [estado, setEstado] = useState<EstadoConexion>("conectando");
   const [errorLive, setErrorLive] = useState<string | null>(null);
   const [intento, setIntento] = useState(0);
   const [filtroChat, setFiltroChat] = useState<"todos" | "codigos">("todos");
+  const [espectadores, setEspectadores] = useState<{
+    count: number;
+    label: string;
+  } | null>(null);
+  const [mensajeAnclado, setMensajeAnclado] = useState<{
+    user: string;
+    initials: string;
+    avatar?: string;
+    message: string;
+  } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const siguiendo = useRef(true);
-  const bajando = useRef(false);
+  const autoScroll = useRef(false);
+  const autoScrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ultimoTop = useRef(0);
   const [mostrarIrAlFinal, setMostrarIrAlFinal] = useState(false);
   const [rondas, setRondas] = useState<RondaSorteo[]>([]);
   const rondasRef = useRef<RondaSorteo[]>([]);
@@ -534,6 +552,20 @@ function LiveChatPanel({
   );
   const cortesRef = useRef<Map<string, number>>(new Map());
   const mensajesRef = useRef<ChatMessage[]>([]);
+
+  const fijarAlFondo = useCallback((contenedor: HTMLDivElement) => {
+    autoScroll.current = true;
+    contenedor.scrollTop = contenedor.scrollHeight;
+    ultimoTop.current = contenedor.scrollTop;
+
+    if (autoScrollTimer.current) {
+      clearTimeout(autoScrollTimer.current);
+    }
+
+    autoScrollTimer.current = setTimeout(() => {
+      autoScroll.current = false;
+    }, 150);
+  }, []);
 
   const actualizarRondas = useCallback((siguientes: RondaSorteo[]) => {
     rondasRef.current = siguientes;
@@ -684,6 +716,10 @@ function LiveChatPanel({
       }
 
       timers.clear();
+
+      if (autoScrollTimer.current) {
+        clearTimeout(autoScrollTimer.current);
+      }
     };
   }, []);
 
@@ -714,6 +750,55 @@ function LiveChatPanel({
       }
     });
 
+    source.addEventListener("viewers", (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          count?: number;
+          label?: string;
+        };
+        const count = Number(data.count) || 0;
+
+        setEspectadores(
+          count > 0
+            ? { count, label: (data.label ?? "").trim() }
+            : null,
+        );
+      } catch {
+        // Ignora eventos con formato inválido.
+      }
+    });
+
+    source.addEventListener("pin", (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          user?: string;
+          avatar?: string;
+          comment?: string;
+        };
+        const comment = (data.comment ?? "").trim();
+
+        if (!comment) {
+          setMensajeAnclado(null);
+          return;
+        }
+
+        const user = (data.user ?? "Anónimo").trim() || "Anónimo";
+
+        setMensajeAnclado({
+          user,
+          initials: user.slice(0, 2).toUpperCase(),
+          avatar: data.avatar?.trim() || undefined,
+          message: comment,
+        });
+      } catch {
+        // Ignora eventos con formato inválido.
+      }
+    });
+
+    source.addEventListener("pin-clear", () => {
+      setMensajeAnclado(null);
+    });
+
     source.addEventListener("status", (event) => {
       try {
         const data = JSON.parse((event as MessageEvent).data) as {
@@ -727,6 +812,8 @@ function LiveChatPanel({
           data.status === "disconnected"
         ) {
           setEstado("finalizado");
+          setEspectadores(null);
+          setMensajeAnclado(null);
           source.close();
         }
       } catch {
@@ -746,11 +833,15 @@ function LiveChatPanel({
         setErrorLive("No se pudo conectar al live de TikTok.");
       }
       setEstado("error");
+      setEspectadores(null);
+      setMensajeAnclado(null);
       source.close();
     });
 
     source.onerror = () => {
       if (source.readyState === EventSource.CLOSED) {
+        setEspectadores(null);
+        setMensajeAnclado(null);
         setEstado((prev) => (prev === "conectado" ? "finalizado" : "error"));
       }
     };
@@ -759,29 +850,37 @@ function LiveChatPanel({
   }, [username, intento, agregarMensaje]);
 
   useEffect(() => {
+    if (!siguiendo.current) return;
+
     const contenedor = scrollRef.current;
-    if (contenedor && siguiendo.current) {
-      contenedor.scrollTop = contenedor.scrollHeight;
-    }
-  }, [mensajes]);
+    if (!contenedor) return;
+
+    const frame = requestAnimationFrame(() => {
+      if (!siguiendo.current) return;
+
+      const actual = scrollRef.current;
+      if (actual) fijarAlFondo(actual);
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [mensajes, fijarAlFondo]);
 
   useEffect(() => {
     const contenedor = scrollRef.current;
     if (!contenedor) return;
 
-    contenedor.scrollTop = contenedor.scrollHeight;
+    fijarAlFondo(contenedor);
     siguiendo.current = true;
-    bajando.current = false;
-  }, [filtroChat]);
+  }, [filtroChat, fijarAlFondo]);
 
   useEffect(() => {
     if (!active) return;
 
     const contenedor = scrollRef.current;
     if (contenedor && siguiendo.current) {
-      contenedor.scrollTop = contenedor.scrollHeight;
+      fijarAlFondo(contenedor);
     }
-  }, [active]);
+  }, [active, fijarAlFondo]);
 
   const activo = estado === "conectado";
   const conectando = estado === "conectando";
@@ -792,10 +891,15 @@ function LiveChatPanel({
   const totalCodigos = mensajes.filter(
     (mensaje) => extraerCodigo(mensaje.message) !== null,
   ).length;
+  const avatarAnclado = mensajeAnclado
+    ? colorAvatar(mensajeAnclado.user)
+    : null;
 
   function reconectar() {
     setMensajes([]);
     mensajesRef.current = [];
+    setEspectadores(null);
+    setMensajeAnclado(null);
     for (const timer of timersRondas.current.values()) {
       clearTimeout(timer);
     }
@@ -806,14 +910,12 @@ function LiveChatPanel({
     setEstado("conectando");
     setIntento((value) => value + 1);
     siguiendo.current = true;
-    bajando.current = false;
     setMostrarIrAlFinal(false);
   }
 
   function cambiarFiltro(nuevo: "todos" | "codigos") {
     setFiltroChat(nuevo);
     siguiendo.current = true;
-    bajando.current = false;
     setMostrarIrAlFinal(false);
   }
 
@@ -821,42 +923,47 @@ function LiveChatPanel({
     const contenedor = scrollRef.current;
     if (!contenedor) return;
 
+    const top = contenedor.scrollTop;
     const distancia =
-      contenedor.scrollHeight - contenedor.scrollTop - contenedor.clientHeight;
+      contenedor.scrollHeight - top - contenedor.clientHeight;
     const alFondo = distancia < 80;
+    const subiendo = top < ultimoTop.current - 2;
 
-    if (bajando.current) {
-      if (alFondo) {
-        bajando.current = false;
-        siguiendo.current = true;
-        setMostrarIrAlFinal(false);
+    ultimoTop.current = top;
+
+    if (autoScroll.current) {
+      autoScroll.current = false;
+      if (autoScrollTimer.current) {
+        clearTimeout(autoScrollTimer.current);
+        autoScrollTimer.current = null;
       }
       return;
     }
 
-    siguiendo.current = alFondo;
-    setMostrarIrAlFinal(!alFondo);
+    if (alFondo) {
+      siguiendo.current = true;
+      setMostrarIrAlFinal(false);
+      return;
+    }
+
+    if (subiendo) {
+      siguiendo.current = false;
+      setMostrarIrAlFinal(true);
+      return;
+    }
+
+    if (siguiendo.current) {
+      fijarAlFondo(contenedor);
+    }
   }
 
   function irAlFinal() {
     const contenedor = scrollRef.current;
     if (!contenedor) return;
 
-    bajando.current = true;
     siguiendo.current = true;
     setMostrarIrAlFinal(false);
-
-    contenedor.scrollTo({ top: contenedor.scrollHeight, behavior: "smooth" });
-
-    window.setTimeout(() => {
-      if (!siguiendo.current) return;
-
-      const actual = scrollRef.current;
-      if (!actual) return;
-
-      actual.scrollTop = actual.scrollHeight;
-      bajando.current = false;
-    }, 400);
+    fijarAlFondo(contenedor);
   }
 
   return (
@@ -883,22 +990,31 @@ function LiveChatPanel({
           />
         </span>
         <p className="text-sm font-semibold">Chat del live</p>
-        <span className="truncate text-xs text-muted-foreground">
-          @{username}
-        </span>
-        <Badge
-          variant="outline"
-          className={cn(
-            "ml-auto h-5 shrink-0 rounded-full border-0 px-2 text-[10px]",
-            activo
-              ? "bg-red-500/10 text-red-600 dark:text-red-400"
-              : conectando
-                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                : "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {espectadores && (
+            <span
+              className="flex items-center gap-1 text-[10px] font-medium text-muted-foreground tabular-nums"
+              title={`${espectadores.count.toLocaleString("es-PE")} espectadores`}
+            >
+              <Eye size={12} />
+              {espectadores.label ||
+                espectadores.count.toLocaleString("es-PE")}
+            </span>
           )}
-        >
-          {activo ? "EN VIVO" : conectando ? "CONECTANDO" : "SIN CONEXIÓN"}
-        </Badge>
+          <Badge
+            variant="outline"
+            className={cn(
+              "h-5 shrink-0 rounded-full border-0 px-2 text-[10px]",
+              activo
+                ? "bg-red-500/10 text-red-600 dark:text-red-400"
+                : conectando
+                  ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  : "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+            )}
+          >
+            {activo ? "EN VIVO" : conectando ? "CONECTANDO" : "SIN CONEXIÓN"}
+          </Badge>
+        </div>
       </div>
 
       <div className="flex items-center justify-between gap-2 px-4 py-2">
@@ -937,7 +1053,23 @@ function LiveChatPanel({
       <div
         ref={scrollRef}
         onScroll={alDesplazar}
-        className="flex-1 overflow-y-auto p-3 sm:p-4"
+        onWheel={(event) => {
+          autoScroll.current = false;
+
+          const contenedor = event.currentTarget;
+          if (
+            event.deltaY < 0 &&
+            siguiendo.current &&
+            contenedor.scrollHeight > contenedor.clientHeight
+          ) {
+            siguiendo.current = false;
+            setMostrarIrAlFinal(true);
+          }
+        }}
+        onTouchStart={() => {
+          autoScroll.current = false;
+        }}
+        className="flex-1 overflow-y-auto p-3 [overflow-anchor:none] sm:p-4"
       >
         {estado === "error" ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
@@ -1042,7 +1174,12 @@ function LiveChatPanel({
                                 type="button"
                                 size="sm"
                                 onClick={() =>
-                                  onUsarCodigo(codigoChat, mensaje.id)
+                                  onUsarCodigo(
+                                    codigoChat,
+                                    mensaje.id,
+                                    mensaje.user,
+                                    mensaje.avatar,
+                                  )
                                 }
                               >
                                 Registrar
@@ -1085,7 +1222,7 @@ function LiveChatPanel({
         </Button>
       )}
 
-      {active && rondas.length > 0 && (
+      {active && (rondas.length > 0 || mensajeAnclado) && (
         <div className="absolute left-1/2 top-20 z-20 flex max-h-[calc(100%-6rem)] w-[calc(100%-1rem)] max-w-[360px] -translate-x-1/2 flex-col gap-2 overflow-y-auto overscroll-contain">
           {rondas.map((sorteo) => (
             <Card
@@ -1203,7 +1340,12 @@ function LiveChatPanel({
                                 type="button"
                                 size="xs"
                                 onClick={() => {
-                                  onUsarCodigo(ganador.codigo, ganador.id);
+                                  onUsarCodigo(
+                                    ganador.codigo,
+                                    ganador.id,
+                                    ganador.user,
+                                    ganador.avatar,
+                                  );
                                   cerrarAcordeon(sorteo.id);
                                 }}
                                 aria-label={`Registrar pedido de ${ganador.user}`}
@@ -1226,6 +1368,70 @@ function LiveChatPanel({
               )}
             </Card>
           ))}
+
+          {mensajeAnclado && avatarAnclado && (
+            <Card className="gap-0 overflow-hidden rounded-xl border border-border/60 bg-popover py-0 text-popover-foreground shadow-xl ring-0 animate-in fade-in slide-in-from-top-2 duration-200">
+              <div className="flex items-center gap-2 border-b px-2 py-1.5">
+                <Pin
+                  size={14}
+                  weight="Filled"
+                  className="shrink-0 text-muted-foreground"
+                />
+                <p className="text-xs font-semibold">Mensaje destacado</p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setMensajeAnclado(null)}
+                  aria-label="Ocultar mensaje destacado"
+                  title="Ocultar mensaje destacado"
+                  className="ml-auto shrink-0"
+                >
+                  <X size={14} />
+                </Button>
+              </div>
+
+              <div className="flex items-start gap-2.5 p-3">
+                <div
+                  className={cn(
+                    "relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-[11px] font-semibold",
+                    avatarAnclado.avatar,
+                  )}
+                >
+                  {mensajeAnclado.initials}
+                  {mensajeAnclado.avatar && (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={mensajeAnclado.avatar}
+                        alt={mensajeAnclado.user}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-0 size-full object-cover"
+                        onError={(event) => {
+                          event.currentTarget.style.display = "none";
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={cn(
+                      "truncate text-xs font-semibold",
+                      avatarAnclado.text,
+                    )}
+                  >
+                    {mensajeAnclado.user}
+                  </p>
+                  <p className="mt-0.5 text-sm break-words whitespace-pre-wrap text-foreground/80">
+                    {mensajeAnclado.message}
+                  </p>
+                </div>
+              </div>
+            </Card>
+          )}
         </div>
       )}
     </div>
@@ -1262,6 +1468,8 @@ export default function LivePage() {
   const [mensajePendiente, setMensajePendiente] = useState<{
     id: string;
     codigo: string;
+    user: string;
+    avatar?: string;
   } | null>(null);
   const esEscritorio = useEsEscritorio();
   const [catalogoAbierto, setCatalogoAbierto] = useState(false);
@@ -1356,9 +1564,19 @@ export default function LivePage() {
     setAgregarLiveAbierto(false);
   }
 
-  function usarCodigo(codigoChat: string, mensajeId: string) {
+  function usarCodigo(
+    codigoChat: string,
+    mensajeId: string,
+    user: string,
+    avatar?: string,
+  ) {
     setCodigo(codigoChat);
-    setMensajePendiente({ id: mensajeId, codigo: codigoChat });
+    setMensajePendiente({
+      id: mensajeId,
+      codigo: codigoChat,
+      user,
+      avatar,
+    });
     if (window.matchMedia("(max-width: 1023px)").matches) {
       setRegistroAbierto(true);
     } else {
@@ -1385,6 +1603,11 @@ export default function LivePage() {
       );
     }
 
+    const clientePendiente =
+      mensajePendiente && mensajePendiente.codigo === codigo
+        ? mensajePendiente
+        : null;
+
     agregarPedido({
       codigo,
       conjunto: nombre,
@@ -1394,13 +1617,15 @@ export default function LivePage() {
       total: monto,
       live: lives[liveActivo] ?? "",
       regalo,
+      cliente: clientePendiente?.user,
+      clienteAvatar: clientePendiente?.avatar,
     });
 
-    if (mensajePendiente && mensajePendiente.codigo === codigo) {
+    if (clientePendiente) {
       setMensajesRegistrados((prev) =>
-        prev.includes(mensajePendiente.id)
+        prev.includes(clientePendiente.id)
           ? prev
-          : [...prev, mensajePendiente.id],
+          : [...prev, clientePendiente.id],
       );
     }
     setMensajePendiente(null);
@@ -2123,6 +2348,31 @@ export default function LivePage() {
                     {pedido.live && (
                       <p className="max-w-[72px] truncate text-[10px] font-normal text-muted-foreground">
                         @{pedido.live}
+                      </p>
+                    )}
+                    {pedido.cliente && (
+                      <p className="mt-0.5 flex items-center gap-1 text-[10px] font-normal text-muted-foreground">
+                        <span className="relative flex size-3.5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-[6px] font-semibold">
+                          {pedido.cliente.slice(0, 2).toUpperCase()}
+                          {pedido.clienteAvatar && (
+                            <>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={pedido.clienteAvatar}
+                                alt={pedido.cliente}
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                className="absolute inset-0 size-full object-cover"
+                                onError={(event) => {
+                                  event.currentTarget.style.display = "none";
+                                }}
+                              />
+                            </>
+                          )}
+                        </span>
+                        <span className="max-w-[72px] truncate">
+                          {pedido.cliente}
+                        </span>
                       </p>
                     )}
                   </TableCell>

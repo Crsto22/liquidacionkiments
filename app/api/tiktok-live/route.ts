@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { EventType, TikTokLiveClient } from "piratetok-live-js";
+import protobuf from "protobufjs";
 
 type ImagePayload = {
   urlList?: string[];
@@ -16,6 +17,45 @@ type ChatPayload = {
     avatarLarge?: ImagePayload;
   };
 };
+
+type RoomUserSeqPayload = {
+  viewerCount?: string | number;
+  totalUser?: string | number;
+  popStr?: string;
+};
+
+type RoomPinPayload = {
+  pinnedMessage?: string;
+  originalMsgType?: string;
+};
+
+type PinnedChatPayload = {
+  user?: ChatPayload["user"];
+  content?: string;
+};
+
+const pinRoot = new protobuf.Root();
+
+const PinImage = new protobuf.Type("Image").add(
+  new protobuf.Field("urlList", 1, "string", "repeated"),
+);
+
+const PinUser = new protobuf.Type("User")
+  .add(new protobuf.Field("nickname", 3, "string"))
+  .add(new protobuf.Field("uniqueId", 38, "string"))
+  .add(new protobuf.Field("avatarThumb", 9, "Image"))
+  .add(new protobuf.Field("avatarMedium", 10, "Image"))
+  .add(new protobuf.Field("avatarLarge", 11, "Image"));
+
+const PinChatMessage = new protobuf.Type("WebcastChatMessage")
+  .add(new protobuf.Field("user", 2, "User"))
+  .add(new protobuf.Field("content", 3, "string"));
+
+pinRoot.add(PinImage);
+pinRoot.add(PinUser);
+pinRoot.add(PinChatMessage);
+
+const PinChatType = pinRoot.lookupType("WebcastChatMessage");
 
 function primerAvatar(...imagenes: (ImagePayload | undefined)[]) {
   for (const imagen of imagenes) {
@@ -100,6 +140,71 @@ export async function GET(request: NextRequest) {
             minute: "2-digit",
           }),
         });
+      });
+
+      client.on(EventType.roomUserSeq, (raw) => {
+        const data = raw as RoomUserSeqPayload;
+        const viewerCount = Number(data.viewerCount ?? 0);
+        const totalUser = Number(data.totalUser ?? 0);
+        const count =
+          Number.isFinite(viewerCount) && viewerCount > 0
+            ? viewerCount
+            : Number.isFinite(totalUser)
+              ? totalUser
+              : 0;
+
+        if (count < 0) return;
+
+        send("viewers", {
+          count,
+          label: typeof data.popStr === "string" ? data.popStr : "",
+        });
+      });
+
+      client.on(EventType.roomPin, (raw) => {
+        const data = raw as RoomPinPayload;
+        const tipo = data.originalMsgType;
+
+        if (
+          !data.pinnedMessage ||
+          (tipo && tipo !== "WebcastChatMessage")
+        ) {
+          send("pin-clear", {});
+          return;
+        }
+
+        try {
+          const bytes = Buffer.from(data.pinnedMessage, "base64");
+          const decoded = PinChatType.toObject(
+            PinChatType.decode(bytes),
+            { json: true },
+          ) as PinnedChatPayload;
+          const comment = (decoded.content ?? "").trim();
+
+          if (!comment) {
+            send("pin-clear", {});
+            return;
+          }
+
+          send("pin", {
+            user:
+              decoded.user?.nickname ??
+              decoded.user?.uniqueId ??
+              "Anónimo",
+            avatar: primerAvatar(
+              decoded.user?.avatarThumb,
+              decoded.user?.avatarMedium,
+              decoded.user?.avatarLarge,
+            ),
+            comment,
+            time: new Date().toLocaleTimeString("es-PE", {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          });
+        } catch {
+          send("pin-clear", {});
+        }
       });
 
       client.on(EventType.liveEnded, () => {

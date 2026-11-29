@@ -14,6 +14,8 @@ export type Pedido = {
   estado: EstadoPedido;
   live?: string;
   regalo?: boolean;
+  cliente?: string;
+  clienteAvatar?: string;
 };
 
 const STORAGE_KEY = "kiments:pedidos";
@@ -134,6 +136,8 @@ export function agregarPedido(input: {
   total: number;
   live?: string;
   regalo?: boolean;
+  cliente?: string;
+  clienteAvatar?: string;
 }): Pedido {
   const actuales = getPedidos();
   const maximo = actuales.reduce(
@@ -161,6 +165,8 @@ export function agregarPedido(input: {
     estado: "Pendiente",
     live,
     regalo: input.regalo || undefined,
+    cliente: input.cliente?.trim() || undefined,
+    clienteAvatar: input.clienteAvatar || undefined,
   };
 
   const siguiente = [nuevo, ...actuales];
