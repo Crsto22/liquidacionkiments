@@ -1,9 +1,18 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +22,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -25,13 +42,17 @@ import { cn } from "@/lib/utils";
 import {
   getPedidos,
   getPedidosServidor,
+  marcarPedidoPagado,
   subscribePedidos,
   type EstadoPedido,
+  type MetodoPago,
+  type Pedido,
 } from "@/lib/pedidos-store";
 import {
   ArrowDown,
   ArrowUp,
   Calendar,
+  Check,
   ChevronDown,
   Clock,
   Download,
@@ -52,6 +73,20 @@ const money = new Intl.NumberFormat("es-PE", {
   currency: "PEN",
   maximumFractionDigits: 0,
 });
+
+function fechaLocalISO(fecha = new Date()) {
+  const offset = fecha.getTimezoneOffset();
+  return new Date(fecha.getTime() - offset * 60000).toISOString().slice(0, 10);
+}
+
+function fechaPagoCorta(iso: string) {
+  const [year, month, day] = iso.split("-").map(Number);
+
+  return new Date(year, month - 1, day, 12).toLocaleDateString("es-PE", {
+    day: "2-digit",
+    month: "short",
+  });
+}
 
 const panel =
   "overflow-hidden bg-[#f6f8f7] ring-0 dark:bg-zinc-900 dark:ring-1 dark:ring-white/10";
@@ -92,6 +127,16 @@ export default function PedidosPage() {
   const [asc, setAsc] = useState(false);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
+  const [pagoPedido, setPagoPedido] = useState<Pedido | null>(null);
+  const [metodo, setMetodo] = useState<MetodoPago | "">("");
+  const [codigoOperacion, setCodigoOperacion] = useState("");
+  const [fechaOperacion, setFechaOperacion] = useState("");
+  const [fechaMax, setFechaMax] = useState("");
+  const [errores, setErrores] = useState<{
+    metodo?: string;
+    codigo?: string;
+    fecha?: string;
+  }>({});
 
   const pendientes = pedidos.filter(
     (pedido) => pedido.estado === "Pendiente",
@@ -163,6 +208,62 @@ export default function PedidosPage() {
   function resetView() {
     setPage(0);
     setSelected([]);
+  }
+
+  function abrirPago(pedido: Pedido) {
+    const hoy = fechaLocalISO();
+
+    setPagoPedido(pedido);
+    setMetodo("");
+    setCodigoOperacion("");
+    setFechaOperacion(hoy);
+    setFechaMax(hoy);
+    setErrores({});
+  }
+
+  function cerrarPago() {
+    setPagoPedido(null);
+  }
+
+  function confirmarPago() {
+    const nuevos: {
+      metodo?: string;
+      codigo?: string;
+      fecha?: string;
+    } = {};
+    const codigo = codigoOperacion.trim();
+
+    if (!metodo) {
+      nuevos.metodo = "Selecciona el método de pago.";
+    }
+
+    if (!codigo) {
+      nuevos.codigo = "Ingresa el código de operación.";
+    } else if (codigo.length < 3) {
+      nuevos.codigo = "El código debe tener al menos 3 caracteres.";
+    }
+
+    if (!fechaOperacion) {
+      nuevos.fecha = "Selecciona la fecha de operación.";
+    } else if (fechaOperacion > fechaLocalISO()) {
+      nuevos.fecha = "La fecha no puede ser futura.";
+    }
+
+    setErrores(nuevos);
+
+    if (!pagoPedido || !metodo || Object.keys(nuevos).length > 0) return;
+
+    marcarPedidoPagado(pagoPedido.id, {
+      metodo,
+      codigoOperacion: codigo,
+      fechaOperacion,
+    });
+
+    toast.success(`Pedido #${pagoPedido.numero} marcado como pagado`, {
+      description: `${metodo} · ${codigo}`,
+    });
+
+    setPagoPedido(null);
   }
 
   return (
@@ -298,6 +399,7 @@ export default function PedidosPage() {
             <TableBody>
               {rows.map((pedido) => {
                 const estado = estadoStyles[pedido.estado];
+
                 return (
                   <TableRow
                     key={pedido.id}
@@ -390,17 +492,53 @@ export default function PedidosPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap",
-                          estado.pill,
+                      <div className="flex flex-col items-start gap-1">
+                        {pedido.estado === "Pendiente" ? (
+                          <button
+                            type="button"
+                            onClick={() => abrirPago(pedido)}
+                            title="Registrar pago"
+                            aria-label={`Marcar el pedido ${pedido.numero} como pagado`}
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap transition hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none",
+                              estado.pill,
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                estado.dot,
+                              )}
+                            />
+                            {pedido.estado}
+                          </button>
+                        ) : (
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap",
+                              estado.pill,
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                estado.dot,
+                              )}
+                            />
+                            {pedido.estado}
+                          </span>
                         )}
-                      >
-                        <span
-                          className={cn("size-1.5 rounded-full", estado.dot)}
-                        />
-                        {pedido.estado}
-                      </span>
+
+                        {pedido.estado === "Pagado" && pedido.pago && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+                            title={`Operación ${pedido.pago.codigoOperacion}`}
+                          >
+                            {pedido.pago.metodo} ·{" "}
+                            {fechaPagoCorta(pedido.pago.fechaOperacion)}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="pr-4 text-right">
                       <DropdownMenu>
@@ -418,6 +556,14 @@ export default function PedidosPage() {
                             #{pedido.numero}
                           </DropdownMenuLabel>
                           <DropdownMenuSeparator />
+                          {pedido.estado === "Pendiente" && (
+                            <DropdownMenuItem
+                              onSelect={() => abrirPago(pedido)}
+                            >
+                              <Check size={16} />
+                              Registrar pago
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem>
                             <Eye size={16} />
                             Ver detalle
@@ -482,6 +628,99 @@ export default function PedidosPage() {
           </div>
         </CardFooter>
       </Card>
+
+      <Dialog
+        open={pagoPedido !== null}
+        onOpenChange={(open) => {
+          if (!open) cerrarPago();
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Registrar pago</DialogTitle>
+            <DialogDescription>
+              Pedido #{pagoPedido?.numero}
+              {pagoPedido?.cliente ? ` · ${pagoPedido.cliente}` : ""} ·{" "}
+              {money.format(pagoPedido?.total ?? 0)}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-4 py-2">
+            <div className="grid gap-2">
+              <Label htmlFor="metodo-pago">Método de pago</Label>
+              <Select
+                value={metodo}
+                onValueChange={(value) => {
+                  setMetodo(value as MetodoPago);
+                  setErrores((prev) => ({ ...prev, metodo: undefined }));
+                }}
+              >
+                <SelectTrigger
+                  id="metodo-pago"
+                  className="w-full"
+                  aria-invalid={Boolean(errores.metodo)}
+                >
+                  <SelectValue placeholder="Selecciona un método" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Yape">Yape</SelectItem>
+                  <SelectItem value="Plin">Plin</SelectItem>
+                  <SelectItem value="Transferencia">Transferencia</SelectItem>
+                </SelectContent>
+              </Select>
+              {errores.metodo && (
+                <p className="text-xs text-destructive">{errores.metodo}</p>
+              )}
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="codigo-operacion">Código de operación</Label>
+              <Input
+                id="codigo-operacion"
+                value={codigoOperacion}
+                onChange={(event) => {
+                  setCodigoOperacion(event.target.value);
+                  setErrores((prev) => ({ ...prev, codigo: undefined }));
+                }}
+                placeholder="Ej. 00123456"
+                autoComplete="off"
+                aria-invalid={Boolean(errores.codigo)}
+              />
+              {errores.codigo && (
+                <p className="text-xs text-destructive">{errores.codigo}</p>
+              )}
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="fecha-operacion">Fecha de operación</Label>
+              <Input
+                id="fecha-operacion"
+                type="date"
+                value={fechaOperacion}
+                max={fechaMax || undefined}
+                onChange={(event) => {
+                  setFechaOperacion(event.target.value);
+                  setErrores((prev) => ({ ...prev, fecha: undefined }));
+                }}
+                aria-invalid={Boolean(errores.fecha)}
+              />
+              {errores.fecha && (
+                <p className="text-xs text-destructive">{errores.fecha}</p>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={cerrarPago}>
+              Cancelar
+            </Button>
+            <Button onClick={confirmarPago}>
+              <Check size={16} />
+              Confirmar pago
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

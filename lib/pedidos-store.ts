@@ -1,5 +1,13 @@
 export type EstadoPedido = "Pendiente" | "Pagado" | "Anulado";
 
+export type MetodoPago = "Yape" | "Plin" | "Transferencia";
+
+export type PagoPedido = {
+  metodo: MetodoPago;
+  codigoOperacion: string;
+  fechaOperacion: string;
+};
+
 export type Pedido = {
   id: string;
   numero: string;
@@ -16,6 +24,7 @@ export type Pedido = {
   regalo?: boolean;
   cliente?: string;
   clienteAvatar?: string;
+  pago?: PagoPedido;
 };
 
 const STORAGE_KEY = "kiments:pedidos";
@@ -180,4 +189,30 @@ export function agregarPedido(input: {
 
   window.dispatchEvent(new Event(CHANGE_EVENT));
   return nuevo;
+}
+
+export function marcarPedidoPagado(
+  id: string,
+  pago: PagoPedido,
+): Pedido | null {
+  const actuales = getPedidos();
+  const pedido = actuales.find((item) => item.id === id);
+
+  if (!pedido) return null;
+
+  const actualizado: Pedido = { ...pedido, estado: "Pagado", pago };
+  const siguiente = actuales.map((item) =>
+    item.id === id ? actualizado : item,
+  );
+
+  cache = siguiente;
+
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(siguiente));
+  } catch {
+    // Si el almacenamiento no está disponible, el cambio vive en memoria.
+  }
+
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+  return actualizado;
 }
