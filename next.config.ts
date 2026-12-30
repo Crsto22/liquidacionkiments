@@ -5,7 +5,10 @@ const nextConfig: NextConfig = {
   output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
-  serverExternalPackages: ["piratetok-live-js"],
+  experimental: {
+    mcpServer: false,
+  },
+  serverExternalPackages: ["piratetok-live-js", "mysql2"],
   images: {
     remotePatterns: [
       {

@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { ThemeProvider } from "@/components/theme-provider";
-import { Toaster } from "@/components/ui/sonner";
+import { AuthProvider } from "@/lib/auth/auth-context";
+import { ToastProvider } from "@/lib/toast";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Kiments | Panel",
+  title: "LIQUI KIMENTS",
   description: "Panel de pedidos, live y reportes de Kiments.",
 };
 
@@ -22,13 +23,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           enableSystem
           disableTransitionOnChange
         >
-          {children}
-          <Toaster
-            position="top-center"
-            closeButton
-            offset={{ top: 64 }}
-            mobileOffset={{ top: 64 }}
-          />
+          <AuthProvider>
+            <ToastProvider>{children}</ToastProvider>
+          </AuthProvider>
         </ThemeProvider>
       </body>
     </html>

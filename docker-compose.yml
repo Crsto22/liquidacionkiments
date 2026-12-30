@@ -1,4 +1,28 @@
+name: liquidacionkiments
+
 services:
+  mysql-liquidaciones:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_DATABASE: ${LIQUIDACIONES_DB_NAME:-liquidaciones_kiments}
+      MYSQL_USER: ${LIQUIDACIONES_DB_USER:-liquidaciones}
+      MYSQL_PASSWORD: ${LIQUIDACIONES_DB_PASSWORD:?Configura LIQUIDACIONES_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${LIQUIDACIONES_DB_ROOT_PASSWORD:?Configura LIQUIDACIONES_DB_ROOT_PASSWORD}
+    volumes:
+      - liquidaciones_mysql:/var/lib/mysql
+    networks:
+      - datos
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=tcp -h 127.0.0.1 -u \"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" --batch -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
   liquidacionkiments:
     build:
       context: .
@@ -7,19 +31,52 @@ services:
     container_name: liquidacionkiments
     restart: unless-stopped
     init: true
+    depends_on:
+      mysql-liquidaciones:
+        condition: service_healthy
     ports:
-      - "${APP_PORT:-3004}:3000"
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3004}:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - datos
+      - servicios
     environment:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
       TZ: America/Lima
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "wget -q -O - http://127.0.0.1:3000/login > /dev/null 2>&1 || exit 1",
-        ]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
+      BACKEND_URL: ${BACKEND_URL:-https://api.kiments.tech}
+      LIQUIDACIONES_DB_HOST: mysql-liquidaciones
+      LIQUIDACIONES_DB_PORT: "3306"
+      LIQUIDACIONES_DB_NAME: ${LIQUIDACIONES_DB_NAME:-liquidaciones_kiments}
+      LIQUIDACIONES_DB_USER: ${LIQUIDACIONES_DB_USER:-liquidaciones}
+      LIQUIDACIONES_DB_PASSWORD: ${LIQUIDACIONES_DB_PASSWORD:?Configura LIQUIDACIONES_DB_PASSWORD}
+      KIMENTS_DB_HOST: ${KIMENTS_DB_HOST:-host.docker.internal}
+      KIMENTS_DB_PORT: ${KIMENTS_DB_PORT:-3306}
+      KIMENTS_DB_NAME: ${KIMENTS_DB_NAME:-kiments}
+      KIMENTS_DB_USER: ${KIMENTS_DB_USER:-}
+      KIMENTS_DB_PASSWORD: ${KIMENTS_DB_PASSWORD:-}
+      KIMENTS_STORAGE_PUBLIC_URL: ${KIMENTS_STORAGE_PUBLIC_URL:-https://storage.kiments.com.pe}
+      LIQUIDACIONES_STORAGE_DIR: /app/storage
+      LIQUIDACIONES_FACTURACION_BETA_URL: ${LIQUIDACIONES_FACTURACION_BETA_URL:-}
+      LIQUIDACIONES_FACTURACION_BETA_TOKEN: ${LIQUIDACIONES_FACTURACION_BETA_TOKEN:-}
+      LIQUIDACIONES_FACTURACION_AMBIENTE: ${LIQUIDACIONES_FACTURACION_AMBIENTE:-PRODUCCION}
+      LIQUIDACIONES_FACTURACION_PRODUCCION_URL: ${LIQUIDACIONES_FACTURACION_PRODUCCION_URL:-}
+      LIQUIDACIONES_FACTURACION_PRODUCCION_TOKEN: ${LIQUIDACIONES_FACTURACION_PRODUCCION_TOKEN:-}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      LIQUIDACIONES_R2_ACCOUNT_ID: ${LIQUIDACIONES_R2_ACCOUNT_ID:-}
+      LIQUIDACIONES_R2_BUCKET: ${LIQUIDACIONES_R2_BUCKET:-}
+      LIQUIDACIONES_R2_ACCESS_KEY_ID: ${LIQUIDACIONES_R2_ACCESS_KEY_ID:-}
+      LIQUIDACIONES_R2_SECRET_ACCESS_KEY: ${LIQUIDACIONES_R2_SECRET_ACCESS_KEY:-}
+    volumes:
+      - liquidaciones_storage:/app/storage:ro
+
+networks:
+  datos:
+    internal: true
+  servicios:
+    driver: bridge
+
+volumes:
+  liquidaciones_storage:
+  liquidaciones_mysql:

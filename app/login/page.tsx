@@ -5,7 +5,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Receipt5 } from "reicon-react";
 
 export const metadata: Metadata = {
-  title: "Iniciar sesión · Liquidación Kiments",
+  title: "LIQUI KIMENTS",
   description: "Accede a tu panel de liquidaciones de Kiments.",
 };
 
@@ -28,12 +28,9 @@ export default function LoginPage() {
           <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <Receipt5 size={20} weight="Filled" />
           </div>
-          <div>
-            <p className="text-sm font-semibold leading-tight">
-              Liquidación Kiments
-            </p>
-            <p className="text-xs text-muted-foreground">Panel de gestión</p>
-          </div>
+          <p className="text-sm font-semibold leading-tight">
+            Liquidación Kiments
+          </p>
           <ThemeToggle className="ml-auto" />
         </header>
 

@@ -1,4 +1,6 @@
 import type { NextRequest } from "next/server";
+import { requireLiquidacionesAccess } from "@/lib/auth/server-admin";
+import { recordarFotosTikTok, recuperarFotoDesdeChat, urlsFotoTikTok } from "@/lib/clientes-foto";
 import { EventType, TikTokLiveClient } from "piratetok-live-js";
 import protobuf from "protobufjs";
 
@@ -9,18 +11,20 @@ type ImagePayload = {
 
 type ChatPayload = {
   content?: string;
+  common?: { roomId?: string; msgId?: string };
   user?: {
+    id?: string;
     nickname?: string;
     uniqueId?: string;
-    avatarThumb?: ImagePayload;
-    avatarMedium?: ImagePayload;
-    avatarLarge?: ImagePayload;
+    avatarThumb?: ImagePayload | string;
+    avatarMedium?: ImagePayload | string;
+    avatarLarge?: ImagePayload | string;
   };
 };
 
 type RoomUserSeqPayload = {
+  common?: { roomId?: string };
   viewerCount?: string | number;
-  totalUser?: string | number;
   popStr?: string;
 };
 
@@ -57,16 +61,20 @@ pinRoot.add(PinChatMessage);
 
 const PinChatType = pinRoot.lookupType("WebcastChatMessage");
 
-function primerAvatar(...imagenes: (ImagePayload | undefined)[]) {
-  for (const imagen of imagenes) {
-    const url = imagen?.urlList?.[0] ?? imagen?.url_list?.[0];
-    if (url) return url;
-  }
+function avatares(...imagenes: (ImagePayload | string | undefined)[]) {
+  return urlsFotoTikTok(imagenes.flatMap((imagen) =>
+    typeof imagen === "string" ? [imagen] : [...(imagen?.urlList ?? []), ...(imagen?.url_list ?? [])],
+  ));
+}
 
-  return "";
+function identificador(value: unknown): string | undefined {
+  return typeof value === "string" && /^[1-9]\d{0,19}$/.test(value) ? value : undefined;
 }
 
 export async function GET(request: NextRequest) {
+  const auth = await requireLiquidacionesAccess(request);
+  if (!auth.ok) return auth.response;
+
   const username = (request.nextUrl.searchParams.get("username") ?? "kiments.2")
     .replace(/^@/, "")
     .trim();
@@ -112,6 +120,7 @@ export async function GET(request: NextRequest) {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controllerRef = controller;
+      let salaConfirmada: string | undefined;
 
       heartbeat = setInterval(() => {
         if (closed) return;
@@ -127,36 +136,41 @@ export async function GET(request: NextRequest) {
         const comment = (data.content ?? "").trim();
         if (!comment) return;
 
+        const roomId = identificador(data.common?.roomId) ?? salaConfirmada;
+        const msgId = identificador(data.common?.msgId);
+        const tiktokId = identificador(data.user?.id);
+        const candidatas = avatares(data.user?.avatarThumb, data.user?.avatarMedium, data.user?.avatarLarge);
+        const fotos = tiktokId ? recordarFotosTikTok(tiktokId, candidatas) : candidatas;
         send("chat", {
-          user: data.user?.nickname ?? data.user?.uniqueId ?? "Anónimo",
-          avatar: primerAvatar(
-            data.user?.avatarThumb,
-            data.user?.avatarMedium,
-            data.user?.avatarLarge,
-          ),
+          user: data.user?.nickname?.trim() || "Anónimo",
+          tiktokId,
+          roomId,
+          comentarioId: roomId && msgId ? roomId + ":" + msgId : undefined,
+          avatar: fotos[0],
+          fotos,
           comment,
           time: new Date().toLocaleTimeString("es-PE", {
             hour: "2-digit",
             minute: "2-digit",
           }),
         });
+        if (tiktokId && fotos.length) {
+          void recuperarFotoDesdeChat(tiktokId, fotos).then((clienteId) => {
+            if (clienteId) send("foto-cliente", { clienteId });
+          });
+        }
       });
 
       client.on(EventType.roomUserSeq, (raw) => {
         const data = raw as RoomUserSeqPayload;
-        const viewerCount = Number(data.viewerCount ?? 0);
-        const totalUser = Number(data.totalUser ?? 0);
-        const count =
-          Number.isFinite(viewerCount) && viewerCount > 0
-            ? viewerCount
-            : Number.isFinite(totalUser)
-              ? totalUser
-              : 0;
-
-        if (count < 0) return;
+        const roomId = identificador(data.common?.roomId) ?? salaConfirmada;
+        if (!roomId || roomId !== salaConfirmada || data.viewerCount == null || data.viewerCount === "") return;
+        const count = Number(data.viewerCount);
+        if (!Number.isFinite(count) || count < 0) return;
 
         send("viewers", {
           count,
+          roomId,
           label: typeof data.popStr === "string" ? data.popStr : "",
         });
       });
@@ -191,11 +205,11 @@ export async function GET(request: NextRequest) {
               decoded.user?.nickname ??
               decoded.user?.uniqueId ??
               "Anónimo",
-            avatar: primerAvatar(
+            avatar: avatares(
               decoded.user?.avatarThumb,
               decoded.user?.avatarMedium,
               decoded.user?.avatarLarge,
-            ),
+            )[0],
             comment,
             time: new Date().toLocaleTimeString("es-PE", {
               hour: "2-digit",
@@ -217,20 +231,51 @@ export async function GET(request: NextRequest) {
         finish();
       });
 
-      request.signal.addEventListener("abort", finish);
+      if (request.signal.aborted) {
+        finish();
+        return;
+      }
+      request.signal.addEventListener("abort", finish, { once: true });
 
       client
         .connect()
-        .then(() => {
-          send("status", { status: "connected", username });
+        .then((roomId) => {
+          salaConfirmada = identificador(roomId);
+          send("status", { status: "connected", username, roomId: salaConfirmada });
         })
         .catch((error: unknown) => {
-          send("live-error", {
-            message:
-              error instanceof Error
-                ? error.message
-                : "No se pudo conectar al live de TikTok.",
-          });
+          const esLiveFinalizado =
+            error instanceof Error &&
+            (error.name === "HostNotOnlineError" ||
+              error.message.toLowerCase().includes("not currently live"));
+
+          if (esLiveFinalizado) {
+            send("status", { status: "ended", reason: "not-live" });
+          } else {
+            const mensajeError = error instanceof Error ? error.message : "";
+            const mensajeEnMinusculas = mensajeError.toLowerCase();
+
+            let mensaje = "No se pudo conectar al live de TikTok.";
+            let codigo = "connection-error";
+
+            if (
+              error instanceof Error &&
+              (error.name === "UserNotFoundError" ||
+                mensajeEnMinusculas.includes("does not exist"))
+            ) {
+              mensaje = "Este usuario no existe en TikTok.";
+              codigo = "user-not-found";
+            } else if (
+              error instanceof Error &&
+              (error.name === "TikTokBlockedError" ||
+                mensajeEnMinusculas.includes("tiktok blocked"))
+            ) {
+              mensaje =
+                "TikTok bloqueó la conexión. Intenta nuevamente en unos minutos.";
+            }
+
+            send("live-error", { message: mensaje, code: codigo });
+          }
           finish();
         });
     },
@@ -242,7 +287,7 @@ export async function GET(request: NextRequest) {
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "private, no-store, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     },
