@@ -507,6 +507,19 @@ const estadoHistorial: Record<EstadoPedido, string> = {
   Anulado: "bg-rose-500/10 text-rose-700 dark:text-rose-400",
 };
 
+function ContadorPedidosCodigo({ cantidad }: { cantidad: number }) {
+  const etiqueta = `${cantidad} pedido${cantidad === 1 ? "" : "s"} de hoy con este código en este live`;
+  return (
+    <span
+      title={etiqueta}
+      className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground tabular-nums"
+    >
+      <span aria-hidden="true">{cantidad}</span>
+      <span className="sr-only">{etiqueta}</span>
+    </span>
+  );
+}
+
 function LiveChatPanel({
   username,
   active,
@@ -562,6 +575,11 @@ function LiveChatPanel({
   );
   const cortesRef = useRef<Map<string, number>>(new Map());
   const mensajesRef = useRef<ChatMessage[]>([]);
+
+  function pedidosDelCodigo(codigo: string, roomId?: string) {
+    if (roomId && roomId !== sala) return 0;
+    return conteoCodigos?.get(codigo) ?? 0;
+  }
 
   const fijarAlFondo = useCallback((contenedor: HTMLDivElement) => {
     autoScroll.current = true;
@@ -1248,8 +1266,7 @@ function LiveChatPanel({
           <div className="space-y-3">
             {mensajesVisibles.map((mensaje) => {
               const codigoChat = extraerCodigo(mensaje.message);
-              const veces = codigoChat && (!mensaje.roomId || mensaje.roomId === sala)
-                ? conteoCodigos?.get(codigoChat) ?? 0 : 0;
+              const veces = codigoChat ? pedidosDelCodigo(codigoChat, mensaje.roomId) : 0;
               const registrado = mensajesRegistrados.has(mensaje.comentarioId ?? mensaje.id);
               const avatar = colorAvatar(mensaje.user);
 
@@ -1318,14 +1335,7 @@ function LiveChatPanel({
                             >
                               {registrado ? "Registrar otra vez" : "Registrar"}
                             </Button>
-                            {veces > 0 && (
-                              <span
-                                title={`${veces} pedido${veces === 1 ? "" : "s"} de hoy con este código en este live`}
-                                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground tabular-nums"
-                              >
-                                {veces}
-                              </span>
-                            )}
+                            {veces > 0 && <ContadorPedidosCodigo cantidad={veces} />}
                           </div>
                         </div>
                       </div>
@@ -1398,6 +1408,7 @@ function LiveChatPanel({
                 <div className="grid grid-cols-3 gap-2 p-3 animate-in fade-in duration-150">
                   {[0, 1, 2].map((indice) => {
                     const ganador = sorteo.ganadores[indice];
+                    const cantidadPedidos = ganador ? pedidosDelCodigo(ganador.codigo, ganador.roomId) : 0;
                     const avatar = ganador
                       ? colorAvatar(ganador.user)
                       : null;
@@ -1452,14 +1463,12 @@ function LiveChatPanel({
 
                         {ganador ? (
                           <>
-                            <p
-                              className={cn(
-                                "w-full truncate text-[11px] font-semibold",
-                                avatar?.text,
-                              )}
-                            >
-                              {ganador.user}
-                            </p>
+                            <div className="flex w-full min-w-0 items-center justify-center gap-1">
+                              <p className={cn("min-w-0 truncate text-[11px] font-semibold", avatar?.text)}>
+                                {ganador.user}
+                              </p>
+                              {cantidadPedidos > 0 && <ContadorPedidosCodigo cantidad={cantidadPedidos} />}
+                            </div>
                             <p className="font-mono text-[10px] tracking-widest text-muted-foreground">
                               {ganador.codigo}
                             </p>
